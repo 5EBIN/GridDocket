@@ -10,5 +10,5 @@ export function db(): Repo {
   const driver = process.env.DB_DRIVER ?? "sqlite";
   // Add "postgres" or "turso" here. SQLite files do not persist on Vercel.
   if (driver !== "sqlite") throw new Error(`Unknown DB_DRIVER "${driver}"`);
-  return (repo = sqliteRepo(path.join(process.cwd(), "data", "gridkyc.db")));
+  return (repo = sqliteRepo(path.join(process.cwd(), "data", "griddesk.db")));
 }

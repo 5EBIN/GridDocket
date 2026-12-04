@@ -1,52 +1,41 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Doc, Message, Repo } from "./types";
+import * as seed from "./seed";
+import type { Repo } from "./types";
 
 export function sqliteRepo(file: string): Repo {
   mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec(`
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS documents (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, doc_type TEXT NOT NULL, summary TEXT NOT NULL,
-      status TEXT NOT NULL, fields TEXT NOT NULL, questions TEXT NOT NULL, file_key TEXT, created_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS messages (
-      id INTEGER PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-      question TEXT NOT NULL, answer TEXT NOT NULL, page INTEGER, quote TEXT, created_at TEXT NOT NULL
-    );
-  `);
-  const toDoc = (r: any): Doc => ({
-    id: r.id, name: r.name, mime: r.mime, docType: r.doc_type, summary: r.summary, status: r.status,
-    fields: JSON.parse(r.fields), questions: JSON.parse(r.questions), fileKey: r.file_key, createdAt: r.created_at,
-  });
+  // Records are stored as JSON per table: small demo data, easy to remap to Postgres columns later.
+  for (const t of ["projects", "periods", "milestones", "pos", "documents", "actions"])
+    db.exec(`CREATE TABLE IF NOT EXISTS ${t} (id TEXT PRIMARY KEY, data TEXT NOT NULL)`);
+  db.exec("CREATE TABLE IF NOT EXISTS audit (ts TEXT, actor TEXT, event TEXT, object TEXT)");
+  const put = (t: string, id: string, v: unknown) =>
+    db.prepare(`INSERT INTO ${t} VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`).run(id, JSON.stringify(v));
+  const all = <T>(t: string): T[] => db.prepare(`SELECT data FROM ${t}`).all().map((r: any) => JSON.parse(r.data));
+  const one = <T>(t: string, id: string): T | null => {
+    const r: any = db.prepare(`SELECT data FROM ${t} WHERE id = ?`).get(id);
+    return r ? JSON.parse(r.data) : null;
+  };
+  if (!all("projects").length) {
+    seed.projects.forEach((p) => put("projects", p.id, p));
+    seed.periods.forEach((p) => put("periods", p.projectId + p.period, p));
+    seed.milestones.forEach((m) => put("milestones", m.projectId + m.name, m));
+    seed.purchaseOrders.forEach((p) => put("pos", p.id, p));
+  }
+  const of = <T extends { projectId: string }>(t: string, id: string) => all<T>(t).filter((x) => x.projectId === id);
   return {
-    async listDocuments() {
-      return db.prepare("SELECT * FROM documents ORDER BY created_at DESC").all().map(toDoc);
-    },
-    async getDocument(id) {
-      const row = db.prepare("SELECT * FROM documents WHERE id = ?").get(id);
-      return row ? toDoc(row) : null;
-    },
-    async addDocument(d) {
-      db.prepare("INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?)").run(
-        d.id, d.name, d.mime, d.docType, d.summary, d.status, JSON.stringify(d.fields), JSON.stringify(d.questions), d.fileKey, d.createdAt,
-      );
-    },
-    async deleteDocument(id) {
-      db.prepare("DELETE FROM documents WHERE id = ?").run(id);
-    },
-    async listMessages(documentId) {
-      return db
-        .prepare("SELECT question, answer, page, quote, created_at AS createdAt FROM messages WHERE document_id = ? ORDER BY id")
-        .all(documentId)
-        .map((r) => ({ ...r }) as unknown as Message);
-    },
-    async addMessage(documentId, m) {
-      db.prepare("INSERT INTO messages (document_id, question, answer, page, quote, created_at) VALUES (?,?,?,?,?,?)").run(
-        documentId, m.question, m.answer, m.page, m.quote, m.createdAt,
-      );
-    },
+    projects: async () => all("projects"),
+    periods: async (id) => of<any>("periods", id).sort((a, b) => a.period.localeCompare(b.period)),
+    milestones: async (id) => of<any>("milestones", id),
+    purchaseOrders: async (id) => of<any>("pos", id),
+    documents: async () => all<any>("documents").sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)),
+    document: async (id) => one("documents", id),
+    saveDocument: async (d) => void put("documents", d.id, d),
+    actions: async () => all<any>("actions").sort((a, b) => String(a.due ?? "9").localeCompare(String(b.due ?? "9"))),
+    action: async (id) => one("actions", id),
+    saveAction: async (a) => void put("actions", a.id, a),
+    audit: async (actor, event, object) => void db.prepare("INSERT INTO audit VALUES (?,?,?,?)").run(new Date().toISOString(), actor, event, object),
   };
 }
