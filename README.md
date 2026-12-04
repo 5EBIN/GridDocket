@@ -1,32 +1,63 @@
 # GridKYC
 
-A project-office assistant demo for substation projects. One Next.js app on one Node server. All company, project and figure data is fictional.
+A project-office assistant demo for power substation projects. It reads incoming documents, checks them with code, sends tasks to the responsible role after human approval, and shows project performance.
 
-## What works
-- **Document inbox and review:** PDF or image upload, model extraction through OpenRouter, confidence tiers, code checks (PO match and amount), corrections, approve or reject.
-- **Actions:** requirements and minutes become role-assigned tasks after a project manager approves them. Submit, approve, send back, overdue tracking.
-- **Project dashboard:** CPI, SPI, EAC, variances and S-curve calculated by code from seeded data.
-- **Sign-in and roles:** Better Auth with SQLite; every data route checks the session and role.
+All company, project and financial data is fictional.
 
-Not built: submittals, reports, second-person approvals with MFA, team admin, cloud services.
+## Features
+- **Document inbox and review:** upload a PDF or image; a model extracts fields with confidence scores; code checks invoices against purchase orders; a person corrects, approves or rejects.
+- **Requirements to tasks:** an approved client requirements document or meeting minutes becomes role-assigned actions with due dates and overdue tracking.
+- **Project dashboard:** CPI, SPI, estimate at completion, variances and S-curve, calculated by code from seeded data.
+- **Questions about a document:** answers include the quoted line, to be checked against the source.
+- **Identity checks:** expiry, age and completeness for site access. ID files are not stored.
+- **Sign-in and roles:** project manager, site/documents, org admin and read-only client.
 
-## Run
-Needs Node 22.13+.
-1. `cp .env.example .env.local`, then set `OPENROUTER_API_KEY`, `BETTER_AUTH_SECRET` (32+ random characters) and `DEMO_PASSWORD`.
-2. `npm install && npm run dev`, then open http://localhost:3000.
-3. Sign in as pm@, site@, admin@ or client@example.com with the demo password.
+## Architecture
+One Next.js app on one Node server. The model API is the only outside service.
+
+```mermaid
+flowchart LR
+  B[Browser] --> N[Next.js pages and API routes]
+  N --> A[Better Auth]
+  N --> R[Code checks and KPIs]
+  N --> D[(SQLite)]
+  N --> F[Local file store]
+  N --> M[OpenRouter models]
+```
+
+**Document flow:** upload → store → read and extract → validate in code → human review → post tasks.
+
+**Stack:** Next.js (App Router), React, TypeScript, `node:sqlite`, Better Auth, OpenAI SDK pointed at OpenRouter.
+
+## Run locally
+Needs Node 22.13 or later.
+
+```bash
+cp .env.example .env.local   # set OPENROUTER_API_KEY, BETTER_AUTH_SECRET (32+ random characters), DEMO_PASSWORD
+npm install
+npm run dev                  # http://localhost:3000
+```
+
+Sign in as `pm@example.com`, `site@example.com`, `admin@example.com` or `client@example.com` with your `DEMO_PASSWORD`.
+
+## Try it
+1. As the project manager, open **Document inbox** and click **Sample: Client requirements**.
+2. Review the extracted items and approve.
+3. Open **Actions** to see the tasks; sign in as site to submit one.
+4. Click **Sample: Invoice with PO typo** to see the purchase order check.
 
 CLI ID check: `node --env-file=.env.local scripts/kyc.mjs id.jpg`
 
-## Seams
-| Swap | Where |
+## Extending
+| To swap | Change |
 |---|---|
-| Postgres or Turso | implement `Repo` (`lib/db/types.ts`), select in `lib/db/index.ts`; give Better Auth a matching database in `lib/auth.ts` |
-| S3 or Vercel Blob | implement `FileStore` (`lib/storage`); `/api/documents/upload-url` returns the upload target |
-| OCR/model provider | `lib/documents.ts`, `lib/llm.ts` |
+| Database (Postgres, Turso) | implement `Repo` in `lib/db`; update the auth database in `lib/auth.ts` |
+| File storage (S3, Vercel Blob) | implement `FileStore` in `lib/storage` |
+| OCR or model provider | `lib/documents.ts`, `lib/llm.ts` |
 
-## Limits
-- Local demo: SQLite and local files in `data/` (git-ignored) do not persist on Vercel.
-- ID files are not stored; name, number and birth date are masked. Use sample documents only.
-- `/api/kyc` and `/api/chat` (the original demo routes) have no sign-in. Do not expose the app publicly as is.
-- `scripts/ui-check.py <path-to-griddesk>` checks the built screens against the GridDesk UI map.
+## Limitations
+- A demo for local use, not production. SQLite and local files do not persist on serverless hosts such as Vercel.
+- `/api/kyc` and `/api/chat` have no sign-in. Do not expose the app publicly as it is.
+- Documents are sent to third-party models. Use sample documents only.
+- No automated test suite yet.
+- Not built: submittals, reports, MFA and second-person approvals, team administration.
